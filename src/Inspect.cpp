@@ -260,6 +260,7 @@ namespace Inspect
 			std::uint32_t                 buyRequest{ 0 };      // which buy the store's answer belongs to
 			bool                          buyAnswered{ false };
 			std::int32_t                  countBefore{ 0 };     // how many of the item the player had before buying
+			std::int32_t                  countAtStart{ 0 };    // ... when the hold began (world pickups)
 			ContainerItem                 take;           // from a container: what QuickLoot would have taken
 			Harvest                       harvest;        // from a plant (the ref): its harvest, done when the item is stowed
 			NiPoint3                      containerSpot;  // where the item comes out of the container / plant (and goes back in)
@@ -440,10 +441,16 @@ namespace Inspect
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
 
-		// a_hidden: the reference's model we hid, shown again right before the pickup unloads it (no flash in the world)
-		void PickUpNow(RE::ObjectRefHandle a_ref, std::int32_t a_count, bool a_arg3, bool a_playSound, RE::NiPointer<RE::NiAVObject> a_hidden)
+		std::int32_t ItemCount(RE::TESBoundObject* a_object);
+
+		// a_hidden: the reference's model we hid, shown again right before the pickup unloads it (no flash in the world).
+		// a_base / a_countAtStart: the item and how many the player had when the hold began. Its reference can be gone by
+		// now: a script on it disabled or deleted it when it was activated (reported for Enderal's keys: the key never
+		// arrived). Then the item is given directly, unless the script already gave it.
+		void PickUpNow(RE::ObjectRefHandle a_ref, std::int32_t a_count, bool a_arg3, bool a_playSound, RE::NiPointer<RE::NiAVObject> a_hidden,
+			RE::FormID a_base = 0, std::int32_t a_countAtStart = -1)
 		{
-			SKSE::GetTaskInterface()->AddTask([a_ref, a_count, a_arg3, a_playSound, a_hidden]() {
+			SKSE::GetTaskInterface()->AddTask([a_ref, a_count, a_arg3, a_playSound, a_hidden, a_base, a_countAtStart]() {
 				if (a_hidden) {
 					a_hidden->SetAppCulled(false);
 				}
@@ -451,7 +458,23 @@ namespace Inspect
 				const auto ref = a_ref.get();
 				if (player && ref && !ref->IsDisabled() && !ref->IsMarkedForDeletion()) {
 					PickUpObject::func(player, ref.get(), a_count, a_arg3, a_playSound);
+					return;
 				}
+				const auto object = RE::TESForm::LookupByID<RE::TESBoundObject>(a_base);
+				if (!player || !object || a_countAtStart < 0) {
+					return;
+				}
+				const auto have = ItemCount(object);
+				if (have > a_countAtStart) {
+					logs::info("{:08X}: its reference was {} while held, the game already put it in the inventory", a_base,
+						ref ? "disabled" : "removed");
+					return;
+				}
+				const auto count = std::max(a_count, 1);
+				player->AddObjectToContainer(object, nullptr, count, ref ? ref.get() : nullptr);
+				player->PlayPickUpSound(object, true, false);
+				logs::warn("{:08X}: its reference was {} while held (a script on it?), the item was given directly (x{})", a_base,
+					ref ? "disabled" : "removed", count);
 			});
 		}
 
@@ -1047,11 +1070,12 @@ namespace Inspect
 				return !settings.skipWeapons;
 			case RE::FormType::Armor:
 				return !settings.skipArmor;
+			case RE::FormType::KeyMaster:
+				return !settings.skipKeys;
 			case RE::FormType::Misc:
 			case RE::FormType::Ingredient:
 			case RE::FormType::AlchemyItem:
 			case RE::FormType::SoulGem:
-			case RE::FormType::KeyMaster:
 			case RE::FormType::Scroll:
 			case RE::FormType::Light:
 				return !(settings.skipGold && a_base->IsGold());
@@ -1583,6 +1607,7 @@ namespace Inspect
 			state.source = Source::kWorld;
 			state.ref = a_ref->GetHandle();
 			state.baseID = a_ref->GetBaseObject()->GetFormID();
+			state.countAtStart = ItemCount(a_ref->GetBaseObject());
 			state.count = a_count;
 			state.arg3 = a_arg3;
 			state.playSound = a_playSound;
@@ -2357,6 +2382,7 @@ namespace Inspect
 		void LeaveHold(Phase a_next)
 		{
 			HUD::HideItemInfo();  // the hand lets go of it
+			HUD::HideHint();      // the key was pressed: the key hint is done (not only once the hand is back)
 			if (a_next == Phase::kStow) {
 				WakeWorldForTheft();
 				StartTakeIdle();
@@ -2389,7 +2415,7 @@ namespace Inspect
 			} else if (world) {
 				auto hidden = state.worldModel;
 				state.worldModel.reset();
-				PickUpNow(state.ref, state.count, state.arg3, state.playSound, hidden);
+				PickUpNow(state.ref, state.count, state.arg3, state.playSound, hidden, state.baseID, state.countAtStart);
 				Seen::Add(state.baseID);
 			} else if (state.source == Source::kContainer) {
 				GiveContainerItem(state.take);
@@ -2562,6 +2588,7 @@ namespace Inspect
 			const auto object = RE::TESForm::LookupByID<RE::TESBoundObject>(state.baseID);
 			state.countBefore = object ? ItemCount(object) : 0;
 			HUD::HideItemInfo();
+			HUD::HideHint();
 			WakeWorldForTheft();  // first: a theft is only seen once the world runs
 			WorldPause::End();    // a drawn weapon: the world goes on
 			StopLooking(false);
@@ -2933,7 +2960,7 @@ namespace Inspect
 					const auto pick = state;
 					Finish();
 					if (pick.source == Source::kWorld) {
-						PickUpNow(pick.ref, pick.count, pick.arg3, pick.playSound, nullptr);
+						PickUpNow(pick.ref, pick.count, pick.arg3, pick.playSound, nullptr, pick.baseID, pick.countAtStart);
 					} else if (pick.source == Source::kContainer) {
 						GiveContainerItem(pick.take);  // QuickLoot left it to us
 					} else if (pick.source == Source::kHarvest) {
@@ -3043,6 +3070,15 @@ namespace Inspect
 			case Phase::kPutBack:
 				if (state.time >= kReturnTime) {
 					const auto landed = state.ref.get();
+					if (world && landed && landed->IsDisabled()) {
+						const auto object = RE::TESForm::LookupByID<RE::TESBoundObject>(state.baseID);
+						if (object && ItemCount(object) > state.countAtStart) {
+							logs::info("Put back: the item's reference was disabled while held and the item is in the inventory already");
+						} else {
+							landed->Enable(false);  // a script on it disabled it when it was activated (Enderal's keys): it stays in the world
+							logs::warn("Put back: the item's reference was disabled while held (a script on it?), enabled it again");
+						}
+					}
 					PlayTelekinesisSound(landed && landed->Get3D() ? landed->Get3D() : player->Get3D(false));  // where it lands
 					logs::info("Put back");
 					if (container) {
@@ -3974,6 +4010,10 @@ namespace Inspect
 			return;
 		}
 		logs::info("Inspection dropped (game load)");
+		// Before the load (kPreLoadGame) the old nodes are still alive. The player's 3D can survive a load in the same
+		// cell: our copy of the item stayed in the air then (hanging from the player's skeleton) until restart.
+		DetachItem();
+		ShowWorldModel();
 		if (state.source == Source::kContainer) {
 			QuickLoot::Pause(false);
 		}

@@ -195,5 +195,10 @@
   "Equip weapon": "Waffe ausrüsten",
   "Equip": "Ausrüsten",
   "Use weapons right away": "Waffen sofort benutzen",
-  "Press the equip key while you hold a weapon: it goes into your inventory, is equipped and drawn,\nand your hand goes over to the normal weapon hold.": "Drück die Ausrüsten-Taste, während du eine Waffe hältst: Sie kommt ins Inventar, wird ausgerüstet und gezogen,\nund deine Hand geht in die normale Waffenhaltung über."
+  "Press the equip key while you hold a weapon: it goes into your inventory, is equipped and drawn,\nand your hand goes over to the normal weapon hold.": "Drück die Ausrüsten-Taste, während du eine Waffe hältst: Sie kommt ins Inventar, wird ausgerüstet und gezogen,\nund deine Hand geht in die normale Waffenhaltung über.",
+  "Already read": "Bereits gelesen",
+  "Known enchantment": "Bekannte Verzauberung",
+  "Can't be disenchanted": "Kann nicht entzaubert werden",
+  "Keys": "Schlüssel",
+  "Keys go straight into the inventory, like in the normal game.": "Schlüssel kommen wie im normalen Spiel direkt ins Inventar."
 }

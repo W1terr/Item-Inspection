@@ -195,5 +195,10 @@
   "Equip weapon": "武器を装備",
   "Equip": "装備",
   "Use weapons right away": "武器をすぐに使う",
-  "Press the equip key while you hold a weapon: it goes into your inventory, is equipped and drawn,\nand your hand goes over to the normal weapon hold.": "武器を持っている間に装備キーを押すと、武器がインベントリに入り、装備されて抜かれ、\n手は通常の武器の構えに移ります。"
+  "Press the equip key while you hold a weapon: it goes into your inventory, is equipped and drawn,\nand your hand goes over to the normal weapon hold.": "武器を持っている間に装備キーを押すと、武器がインベントリに入り、装備されて抜かれ、\n手は通常の武器の構えに移ります。",
+  "Already read": "既読",
+  "Known enchantment": "既知の付呪",
+  "Can't be disenchanted": "解呪できない",
+  "Keys": "鍵",
+  "Keys go straight into the inventory, like in the normal game.": "鍵は通常どおり直接インベントリに入ります。"
 }

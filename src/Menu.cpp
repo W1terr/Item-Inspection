@@ -292,6 +292,7 @@ namespace Menu
 			if (Section("Normal pickup for")) {
 				Checkbox("Gold", v.skipGold);
 				Checkbox("Arrows and bolts", v.skipAmmo);
+				Checkbox("Keys", v.skipKeys, "Keys go straight into the inventory, like in the normal game.");
 				Checkbox("Weapons", v.skipWeapons, "Swords, axes, bows... go straight into the inventory, like in the normal game.");
 				Checkbox("Armor and clothes", v.skipArmor, "Armor, clothes and jewelry go straight into the inventory, like in the normal game.");
 				Checkbox("Harvested plants", v.skipHarvest, "Ingredients from plants, mushrooms, nests... go straight into the inventory, like in the normal game.");

@@ -19,6 +19,7 @@ namespace Settings
 		float telekinesisSize{ 2.0f };  // scale of the hand effect (vanilla 1 is barely visible)
 		bool skipGold{ true };
 		bool skipAmmo{ true };          // arrows / bolts
+		bool skipKeys{ false };         // keys go straight into the inventory
 		bool skipWeapons{ false };      // weapons (bows too) go straight into the inventory
 		bool skipArmor{ false };        // armor, clothes and jewelry go straight into the inventory
 		bool firstPersonOnly{ false };  // items go to the hand only in 1st person (3rd person: normal pickup)
@@ -97,7 +98,7 @@ namespace Settings
 		// [ThirdPerson] in 3rd person the camera flies in over the right shoulder instead of switching to 1st person.
 		// Game units from the eyes in the direction the player faces (right, forward / back, up), scaled with the body.
 		bool  thirdPerson{ true };
-		float cameraRight{ 60.0f };
+		float cameraRight{ 67.0f };
 		float cameraBack{ 21.6f };
 		float cameraUp{ 24.7f };
 		float cameraTime{ 0.75f };  // seconds the camera flies in (and back)
@@ -107,13 +108,13 @@ namespace Settings
 		bool  standStill{ true };  // the body's animation (idles too) settles and stops while the item is held
 		bool  headLook{ true };    // the head turns to look at the item in the hand
 		bool  stowOverShoulder{ false };  // the hand puts the item over the shoulder (like the bow sheath), not into a pocket
-		float bodyItemScale{ 0.77f };  // items (not weapons) are shown this much smaller in 3rd person
-		float bodyItemRight{ 2.7f };   // item offset from its place over the palm, as the camera sees it
+		float bodyItemScale{ 0.68f };  // items (not weapons) are shown this much smaller in 3rd person
+		float bodyItemRight{ 3.3f };   // item offset from its place over the palm, as the camera sees it
 		float bodyItemForward{ -1.2f };
-		float bodyItemUp{ 10.4f };
-		float bodyHoldRight{ 23.0f };  // where the hand holds the item, seen from the eyes
-		float bodyHoldForward{ 18.0f };
-		float bodyHoldUp{ -29.1f };
+		float bodyItemUp{ 8.8f };
+		float bodyHoldRight{ 24.3f };  // where the hand holds the item, seen from the eyes
+		float bodyHoldForward{ 9.6f };
+		float bodyHoldUp{ -29.6f };
 		// [QuickLoot] QuickLoot IE's "Take" from a container or body: the character searches it (the game's searching
 		// animation, 3rd person only), then the item is in the hand; put back = it stays in the container
 		bool  quickLoot{ false };

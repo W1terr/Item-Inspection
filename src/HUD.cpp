@@ -212,7 +212,7 @@ namespace HUD
 		{
 			RE::GFxValue clip;
 			if (a_movie.GetVariable(&clip, kInfoPath) && clip.IsDisplayObject()) {
-				for (const auto name : { "NameText", "StatsText", "EffectsText" }) {
+				for (const auto name : { "NameText", "StatsText", "NotesText", "EffectsText" }) {
 					RE::GFxValue field;
 					if (clip.GetMember(name, &field) && field.IsDisplayObject()) {
 						field.Invoke("removeTextField");
@@ -400,9 +400,9 @@ namespace HUD
 				btps->ShowSelectionWidget(BTPS::kSource);
 			}
 		}
-		if (!a_hide) {
-			refreshCrosshair = true;  // the game shows what's under the crosshair now (it only sends changes)
-		}
+		// The game only sends the crosshair to the HUD when it changes: asked to send it now. Holding, it arrives emptied
+		// (HUDProcessMessage) and the HUD clears its item info; after the hold, the HUD shows what's under the crosshair.
+		refreshCrosshair = true;
 	}
 
 	void Update()
@@ -416,6 +416,246 @@ namespace HUD
 		}
 	}
 
+	// ---- no crosshair item info while holding ----
+
+	// Some HUD setups show the crosshair item info over our hold mode (seen with Immersive HUD + moreHUD + BTPS + Norden
+	// UI: the "E Take <name>" box stayed the whole hold). So while we hold, every crosshair message the game sends to the
+	// HUD arrives with nothing in it, as if the player looked at nothing: HUDMenu::ProcessMessage (vtable, chains with
+	// moreHUD's own hook on it) empties the HUDData's target before the HUD reads it. The HUD's own script (any reskin) and
+	// everything wrapping it (moreHUD's widgets, BTPS's copy of the text, Immersive HUD's crosshair) then clear the item
+	// info themselves. Nothing in the game's crosshair pick or in any HUD script is changed.
+	// (Not the crosshair pick's result: the pick compares with its last target, a cleared one made it send the item
+	// again every frame.)
+	namespace
+	{
+		struct HUDProcessMessage
+		{
+			static RE::UI_MESSAGE_RESULTS thunk(RE::HUDMenu* a_menu, RE::UIMessage& a_message)
+			{
+				if (holdMode.load() && a_message.type == RE::UI_MESSAGE_TYPE::kUpdate && a_message.data) {
+					if (const auto data = skyrim_cast<RE::HUDData*>(a_message.data)) {
+						switch (data->type.get()) {
+						case RE::HUD_MESSAGE_TYPE::kSetCrosshairTarget:
+						case RE::HUD_MESSAGE_TYPE::kSetCrosshairTargetTextOnly:
+							data->type = RE::HUD_MESSAGE_TYPE::kSetCrosshairTarget;
+							data->crosshairRef = {};
+							data->text = "";
+							break;
+						case RE::HUD_MESSAGE_TYPE::kSetLoadDoorInfo:
+							data->show = false;
+							break;
+						default:
+							break;
+						}
+					}
+				}
+				return func(a_menu, a_message);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+	}
+
+	void InstallCrosshairHook()
+	{
+		REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_HUDMenu[0] };
+		HUDProcessMessage::func = vtable.write_vfunc(0x04, HUDProcessMessage::thunk);
+		logs::info("Hooked HUDMenu::ProcessMessage: no crosshair item info while an item is held");
+	}
+
+	// ---- moreHUD's extra item info, in our panel too ----
+
+	// With moreHUD installed, the panel also shows what moreHUD adds to the crosshair info (which is hidden while
+	// holding), following moreHUD's own settings (read from its widget in the HUD): value per weight, light / heavy armor,
+	// a skill book's skill, a book already read, a known enchantment, the armor's warmth in Survival mode. Computed the
+	// way moreHUD does it (its source: AHZTarget.cpp, AHZScaleform.cpp), for the held item.
+	namespace
+	{
+		struct MoreHUDFacts
+		{
+			std::string weightClass;      // "Light Armor" / "Heavy Armor" (the skill's name)
+			std::string bookSkill;        // the skill a skill book raises
+			bool        bookRead{ false };
+			int         enchantment{ 0 };  // moreHUD's EnchantmentType: 1 known, 2 can't be disenchanted
+			int         warmth{ 0 };       // Survival mode only
+		};
+
+		bool MoreHUDInstalled()
+		{
+			static const bool installed = GetModuleHandleW(L"AHZmoreHUDPlugin.dll") != nullptr;
+			return installed;
+		}
+
+		std::string SkillName(RE::ActorValue a_skill)
+		{
+			const auto info = RE::ActorValueList::GetActorValueInfo(a_skill);
+			const auto name = info ? info->GetFullName() : nullptr;
+			return name ? name : "";
+		}
+
+		bool DisallowsEnchanting(const RE::BGSKeywordForm* a_form)
+		{
+			static const auto keyword = RE::TESForm::LookupByID<RE::BGSKeyword>(0x000C27BD);  // MagicDisallowEnchanting
+			return a_form && keyword && a_form->HasKeyword(keyword);
+		}
+
+		bool Known(const RE::TESForm* a_form)
+		{
+			return (a_form->formFlags & RE::TESForm::RecordFlags::kKnown) != 0;
+		}
+
+		// moreHUD's CAHZTarget::GetIsKnownEnchantment
+		int EnchantmentKind(const RE::InventoryEntryData& a_entry)
+		{
+			const auto object = a_entry.object;
+			if (!object->IsWeapon() && !object->IsArmor() && !object->IsAmmo()) {
+				return 0;
+			}
+			const auto enchantable = object->As<RE::TESEnchantableForm>();
+			RE::EnchantmentItem* enchantment = enchantable ? enchantable->formEnchanting : nullptr;
+			bool                 own = false;  // enchanted by the player (or an extra enchantment): known
+			if (a_entry.extraLists) {
+				for (const auto list : *a_entry.extraLists) {
+					if (const auto extra = list ? list->GetByType<RE::ExtraEnchantment>() : nullptr; extra && extra->enchantment) {
+						enchantment = extra->enchantment;
+						own = true;
+						break;
+					}
+				}
+			}
+			if (enchantment) {
+				for (const auto candidate : { enchantment, enchantment->data.baseEnchantment }) {
+					if (!candidate) {
+						continue;
+					}
+					if (Known(candidate)) {
+						return DisallowsEnchanting(candidate) ? 2 : 1;
+					}
+					if (DisallowsEnchanting(candidate)) {
+						return 2;
+					}
+				}
+			}
+			if (own) {
+				return 1;
+			}
+			return enchantable && DisallowsEnchanting(object->As<RE::BGSKeywordForm>()) ? 2 : 0;
+		}
+
+		bool SurvivalMode()
+		{
+			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
+			const auto global = objects ? objects->GetObject<RE::TESGlobal>(RE::DefaultObjectID::kSurvivalModeEnabled) : nullptr;
+			return global && *global && (*global)->value == 1.0f;
+		}
+
+		MoreHUDFacts FactsFor(const RE::InventoryEntryData& a_entry)
+		{
+			MoreHUDFacts facts;
+			const auto   object = a_entry.object;
+			if (const auto armor = object->As<RE::TESObjectARMO>()) {
+				switch (armor->GetArmorType()) {
+				case RE::BIPED_MODEL::ArmorType::kLightArmor:
+					facts.weightClass = SkillName(RE::ActorValue::kLightArmor);
+					break;
+				case RE::BIPED_MODEL::ArmorType::kHeavyArmor:
+					facts.weightClass = SkillName(RE::ActorValue::kHeavyArmor);
+					break;
+				default:
+					break;
+				}
+				if (SurvivalMode()) {
+					// the game's own warmth rating of an armor piece (moreHUD's offsets)
+					using Warmth = float (*)(RE::TESForm*);
+					static REL::Relocation<Warmth> warmth{ RELOCATION_ID(25833, 26393) };
+					facts.warmth = static_cast<int>(std::lround(warmth(armor)));
+				}
+			}
+			if (const auto book = object->As<RE::TESObjectBOOK>()) {
+				facts.bookRead = book->IsRead();
+				if (!book->TeachesSpell() && book->TeachesSkill()) {
+					facts.bookSkill = SkillName(book->GetSkill());
+				}
+			}
+			facts.enchantment = EnchantmentKind(a_entry);
+			return facts;
+		}
+
+		// what moreHUD shows (its settings live in its widget's script)
+		struct MoreHUDShows
+		{
+			bool        valueToWeight{ false };
+			bool        weightClass{ false };
+			bool        bookSkill{ false };
+			bool        bookRead{ false };
+			bool        enchantment{ false };
+			bool        warmth{ false };
+			std::string valueToWeightLabel;
+			std::string warmthLabel;
+		};
+
+		std::optional<MoreHUDShows> ReadMoreHUD(RE::GFxMovieView& a_movie)
+		{
+			RE::GFxValue widget;
+			if (!a_movie.GetVariable(&widget, "_root.AHZWidgetContainer.AHZWidget") || !widget.IsObject()) {
+				return std::nullopt;
+			}
+			const auto flag = [&](const char* a_name) {
+				RE::GFxValue value;
+				return widget.GetMember(a_name, &value) && value.IsBool() && value.GetBool();
+			};
+			const auto label = [&](const char* a_field, const char* a_fallback) {
+				RE::GFxValue field;
+				RE::GFxValue text;
+				if (widget.GetMember(a_field, &field) && field.IsDisplayObject() && field.GetMember("text", &text) && text.IsString() &&
+					*text.GetString()) {
+					return std::string{ text.GetString() };
+				}
+				return std::string{ a_fallback };
+			};
+			MoreHUDShows shows;
+			shows.valueToWeight = flag("showValueToWeight");
+			shows.weightClass = flag("showWeightClass");
+			shows.bookSkill = flag("showBookSkill");
+			shows.bookRead = flag("showBooksRead");
+			shows.enchantment = flag("showknownEnchantment");
+			shows.warmth = flag("showTargetWarmth");
+			shows.valueToWeightLabel = label("WVTranslated", "V/W");
+			shows.warmthLabel = label("WarmthTranslated", "WARMTH");
+			return shows;
+		}
+
+		// value per weight, written like moreHUD does: 2 decimals, then "%.1g" below 1, else whole (from the item's real
+		// numbers; moreHUD reads them back from the HUD's rounded text, so a 0.25 weight can differ a little)
+		std::string ValueToWeight(double a_weight, double a_value)
+		{
+			const double weight = a_weight;
+			const double value = a_value;
+			if (weight <= 0.0 || value <= 0.0) {
+				return {};
+			}
+			const double ratio = std::round(value / weight * 100.0) / 100.0;
+			char         text[64];
+			std::snprintf(text, sizeof(text), ratio < 1.0 ? "%.1g" : "%.0f", ratio);
+			return text;
+		}
+
+		// upper case in any language (moreHUD shows these in capitals)
+		std::string Upper(const std::string& a_text)
+		{
+			const int length = MultiByteToWideChar(CP_UTF8, 0, a_text.data(), static_cast<int>(a_text.size()), nullptr, 0);
+			if (length <= 0) {
+				return a_text;
+			}
+			std::wstring wide(static_cast<std::size_t>(length), L'\0');
+			MultiByteToWideChar(CP_UTF8, 0, a_text.data(), static_cast<int>(a_text.size()), wide.data(), length);
+			CharUpperBuffW(wide.data(), static_cast<DWORD>(wide.size()));
+			const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), length, nullptr, 0, nullptr, nullptr);
+			std::string out(static_cast<std::size_t>(std::max(size, 0)), '\0');
+			WideCharToMultiByte(CP_UTF8, 0, wide.data(), length, out.data(), size, nullptr, nullptr);
+			return out;
+		}
+	}
+
 	void ShowItemInfo(std::shared_ptr<RE::InventoryEntryData> a_entry, const std::string& a_name, const ItemInfoLayout& a_layout)
 	{
 		if (!a_entry || !a_entry->object) {
@@ -426,7 +666,12 @@ namespace HUD
 		const std::string armorLabel = Lang::T("ARMOR");
 		const std::string weightLabel = Lang::T("WEIGHT");
 		const std::string valueLabel = Lang::T("VALUE");
-		OnUIThread([a_entry, a_name, a_layout, damageLabel, armorLabel, weightLabel, valueLabel](RE::GFxMovieView& a_movie) {
+		const std::string readLabel = Lang::T("Already read");
+		const std::string knownLabel = Lang::T("Known enchantment");
+		const std::string noDisenchantLabel = Lang::T("Can't be disenchanted");
+		const auto        facts = MoreHUDInstalled() ? std::optional<MoreHUDFacts>{ FactsFor(*a_entry) } : std::nullopt;
+		OnUIThread([a_entry, a_name, a_layout, damageLabel, armorLabel, weightLabel, valueLabel, readLabel, knownLabel, noDisenchantLabel,
+					   facts](RE::GFxMovieView& a_movie) {
 			// the inventory's own item card data for it
 			RE::ItemCard card(&a_movie);
 			card.SetItem(a_entry.get(), true);
@@ -453,15 +698,49 @@ namespace HUD
 			if (const auto armor = Number(card.obj, "armor"); armor && static_cast<int>(type) == kCardArmor) {
 				stats.push_back(stat(armorLabel, FormatNumber(*armor, false)));
 			}
-			if (const auto weight = Number(card.obj, "weight")) {
-				stats.push_back(stat(weightLabel, FormatNumber(*weight, true)));
+			const auto weightNumber = Number(card.obj, "weight");
+			const auto valueNumber = Number(card.obj, "value");
+			const auto weightText = weightNumber ? FormatNumber(*weightNumber, true) : std::string{};
+			const auto valueText = valueNumber ? FormatNumber(*valueNumber, false) : std::string{};
+			if (weightNumber) {
+				stats.push_back(stat(weightLabel, weightText));
 			}
-			if (const auto value = Number(card.obj, "value")) {
-				stats.push_back(stat(valueLabel, FormatNumber(*value, false)));
+			if (valueNumber) {
+				stats.push_back(stat(valueLabel, valueText));
+			}
+			// moreHUD's extras, as far as its settings show them
+			std::vector<std::string> notes;  // a gray line under the numbers
+			if (const auto more = facts ? ReadMoreHUD(a_movie) : std::nullopt) {
+				if (more->valueToWeight && weightNumber && valueNumber) {
+					if (const auto ratio = ValueToWeight(*weightNumber, *valueNumber); !ratio.empty()) {
+						stats.push_back(stat(more->valueToWeightLabel, ratio));
+					}
+				}
+				if (more->warmth && facts->warmth > 0) {
+					stats.push_back(stat(more->warmthLabel, std::to_string(facts->warmth)));
+				}
+				if (more->weightClass && !facts->weightClass.empty()) {
+					notes.push_back(Upper(facts->weightClass));
+				}
+				if (more->bookSkill && !facts->bookSkill.empty()) {
+					notes.push_back(Upper(facts->bookSkill));
+				}
+				if (more->bookRead && facts->bookRead) {
+					notes.push_back(Upper(readLabel));
+				}
+				if (more->enchantment && facts->enchantment == 1) {
+					notes.push_back(Upper(knownLabel));
+				} else if (more->enchantment && facts->enchantment == 2) {
+					notes.push_back(Upper(noDisenchantLabel));
+				}
 			}
 			std::string statsHtml;
 			for (const auto& line : stats) {
 				statsHtml += (statsHtml.empty() ? "" : "&nbsp;&nbsp;&nbsp;&nbsp;") + line;
+			}
+			std::string notesHtml;
+			for (const auto& note : notes) {
+				notesHtml += (notesHtml.empty() ? "" : "&nbsp;&nbsp;&nbsp;&nbsp;") + Escaped(note);
 			}
 			// enchantment / potion effects (already the card's html), else a book's or item's description
 			std::string effects = Text(card.obj, "effects");
@@ -499,6 +778,11 @@ namespace HUD
 			y += 8.0;
 			if (!statsHtml.empty()) {
 				const auto field = AddField(a_movie, clip, "StatsText", 2, y, align, std::format("<p align='{}'>{}</p>", align, statsHtml));
+				y += Height(field) + 4.0;
+			}
+			if (!notesHtml.empty()) {
+				const auto field = AddField(a_movie, clip, "NotesText", 4, y, align,
+					std::format("<p align='{}'><font face='$EverywhereMediumFont' size='15' color='#9A9A9A'>{}</font></p>", align, notesHtml));
 				y += Height(field) + 4.0;
 			}
 			if (!effects.empty()) {

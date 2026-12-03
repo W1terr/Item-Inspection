@@ -1,3 +1,4 @@
+#include "HUD.h"
 #include "Inspect.h"
 #include "Lang.h"
 #include "Menu.h"
@@ -44,6 +45,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 
 	Seen::Register();
 	Inspect::InstallHooks();
+	HUD::InstallCrosshairHook();
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
 	return true;
 }

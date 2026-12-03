@@ -195,5 +195,10 @@
   "Equip weapon": "Экипировать оружие",
   "Equip": "Экипировать",
   "Use weapons right away": "Сразу использовать оружие",
-  "Press the equip key while you hold a weapon: it goes into your inventory, is equipped and drawn,\nand your hand goes over to the normal weapon hold.": "Нажмите клавишу экипировки, держа оружие: оно попадает в инвентарь, экипируется и обнажается,\nа рука переходит к обычной хватке оружия."
+  "Press the equip key while you hold a weapon: it goes into your inventory, is equipped and drawn,\nand your hand goes over to the normal weapon hold.": "Нажмите клавишу экипировки, держа оружие: оно попадает в инвентарь, экипируется и обнажается,\nа рука переходит к обычной хватке оружия.",
+  "Already read": "Уже прочитано",
+  "Known enchantment": "Известное зачарование",
+  "Can't be disenchanted": "Нельзя разрушить чары",
+  "Keys": "Ключи",
+  "Keys go straight into the inventory, like in the normal game.": "Ключи сразу попадают в инвентарь, как в обычной игре."
 }

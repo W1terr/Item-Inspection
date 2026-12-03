@@ -10,28 +10,31 @@ namespace Settings
 	{
 		Values values;
 
-		// The INI next to our DLL (Data\SKSE\Plugins), found from the DLL itself: the game's working folder isn't always
-		// the game folder (a mod user's settings were written to a path that wasn't read back). Absolute, since
-		// GetPrivateProfileString looks for relative paths in the Windows folder.
-		const std::filesystem::path& PluginIni()
+		// Data\SKSE\Plugins as the game sees it: from the game's own folder (the working folder isn't always the game
+		// folder, and under Mod Organizer our DLL's path is its real mod folder: a file written there would bypass the
+		// virtual Data folder and its overwrite). Absolute, since GetPrivateProfileString looks for relative paths in the
+		// Windows folder.
+		const std::filesystem::path& PluginsFolder()
 		{
 			static const std::filesystem::path path = [] {
-				HMODULE module = nullptr;
-				wchar_t file[MAX_PATH]{};
-				if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-						reinterpret_cast<LPCWSTR>(&PluginIni), &module) &&
-					GetModuleFileNameW(module, file, MAX_PATH) > 0) {
-					return std::filesystem::path(file).replace_filename(L"ItemInspection.ini");
-				}
-				return std::filesystem::current_path() / "Data" / "SKSE" / "Plugins" / "ItemInspection.ini";
+				wchar_t buffer[MAX_PATH]{};
+				const auto game = GetModuleFileNameW(nullptr, buffer, MAX_PATH) > 0 ? std::filesystem::path(buffer).parent_path() :
+				                                                                       std::filesystem::current_path();
+				return game / "Data" / "SKSE" / "Plugins";
 			}();
 			return path;
 		}
 
-		// The player's own settings: Documents\My Games\Skyrim Special Edition\SKSE, next to our log, read on top of the
-		// plugin's INI. Outside the mod's files, so updating or reinstalling the mod (which brings a fresh INI with the
-		// defaults) doesn't reset them; the plugin's INI only gives the defaults and the installer's choices.
-		std::filesystem::path UserIni()
+		// the mod's own INI: the defaults
+		std::filesystem::path PluginIni() { return PluginsFolder() / "ItemInspection.ini"; }
+
+		// The player's own settings, as the menu leaves them, read on top of the mod's INI. A file the mod doesn't ship, so
+		// Mod Organizer puts it in overwrite (Vortex leaves it alone) and a mod update or reinstall (a fresh INI with the
+		// defaults) doesn't reset it.
+		std::filesystem::path UserIni() { return PluginsFolder() / "ItemInspection_User.ini"; }
+
+		// where 2.5 - 3.1 kept them (Documents\My Games\Skyrim Special Edition\SKSE): taken over once, then not read again
+		std::filesystem::path OldUserIni()
 		{
 			const auto folder = SKSE::log::log_directory();
 			return folder ? *folder / "ItemInspection.ini" : std::filesystem::path{};
@@ -80,6 +83,7 @@ namespace Settings
 			a_func("General", "fTelekinesisSize", a_values.telekinesisSize, kEffectSize);
 			a_func("General", "bSkipGold", a_values.skipGold);
 			a_func("General", "bSkipAmmo", a_values.skipAmmo);
+			a_func("General", "bSkipKeys", a_values.skipKeys);
 			a_func("General", "bSkipWeapons", a_values.skipWeapons);
 			a_func("General", "bSkipArmor", a_values.skipArmor);
 			a_func("General", "bSkipHarvest", a_values.skipHarvest);
@@ -242,7 +246,7 @@ namespace Settings
 
 	std::filesystem::path PluginFolder()
 	{
-		return PluginIni().parent_path();
+		return PluginsFolder();
 	}
 
 	void Load()
@@ -252,16 +256,26 @@ namespace Settings
 		userFile = false;
 		logs::info("Settings file {}{}", current.string(), std::filesystem::exists(current, error) ? "" : " (not found: defaults)");
 		ForEach(values, Reader{});
-		const auto user = UserIni();
-		if (!user.empty() && std::filesystem::exists(user, error)) {
-			current = user;
+		const auto read = [](const std::filesystem::path& a_path) {
+			current = a_path;
 			userFile = true;
 			ForEach(values, Reader{});
 			userFile = false;
+		};
+		const auto user = UserIni();
+		if (std::filesystem::exists(user, error)) {
+			read(user);
 			logs::info("Your settings read from {}", user.string());
-		} else if (!user.empty() && WriteAll(user, true)) {
-			// first start with this version: the settings so far (the plugin's INI) become the player's own file
-			logs::info("Your settings are kept in {} from now on (mod updates don't reset them)", user.string());
+		} else {
+			// first start with this version: the settings so far (the mod's INI, and what 2.5 - 3.1 saved in Documents)
+			// become the player's own file
+			if (const auto old = OldUserIni(); !old.empty() && std::filesystem::exists(old, error)) {
+				read(old);
+				logs::info("Settings taken over from {} (not read from there any more)", old.string());
+			}
+			if (WriteAll(user, true)) {
+				logs::info("Your settings are kept in {} from now on (mod updates don't reset them)", user.string());
+			}
 		}
 		logs::info("Settings: enabled {}, always {}, inventory {}, keys store {} / {} put back {} / {}, hold ({}, {}, {}), item size {}",
 			values.enabled, values.alwaysInspect, values.inventoryInspect, values.storeKey, values.storeGamepadKey, values.putBackKey,
@@ -271,16 +285,11 @@ namespace Settings
 	bool Save()
 	{
 		const auto user = UserIni();
-		if (!user.empty() && WriteAll(user, true)) {
+		if (WriteAll(user, true)) {
 			logs::info("Settings saved to {}", user.string());
 			return true;
 		}
-		// the Documents folder can't be written: the plugin's INI then (an update resets it)
-		if (WriteAll(PluginIni(), false)) {
-			logs::info("Settings saved to {}", PluginIni().string());
-			return true;
-		}
-		logs::error("Settings not saved: no file could be written");
+		logs::error("Settings not saved: {} couldn't be written", user.string());
 		return false;
 	}
 }

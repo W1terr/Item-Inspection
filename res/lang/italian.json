@@ -195,5 +195,10 @@
   "Equip weapon": "Equipaggia arma",
   "Equip": "Equipaggia",
   "Use weapons right away": "Usa subito le armi",
-  "Press the equip key while you hold a weapon: it goes into your inventory, is equipped and drawn,\nand your hand goes over to the normal weapon hold.": "Premi il tasto equipaggia mentre tieni un'arma: va nell'inventario, viene equipaggiata ed estratta,\ne la mano passa alla normale impugnatura dell'arma."
+  "Press the equip key while you hold a weapon: it goes into your inventory, is equipped and drawn,\nand your hand goes over to the normal weapon hold.": "Premi il tasto equipaggia mentre tieni un'arma: va nell'inventario, viene equipaggiata ed estratta,\ne la mano passa alla normale impugnatura dell'arma.",
+  "Already read": "Già letto",
+  "Known enchantment": "Incantamento conosciuto",
+  "Can't be disenchanted": "Non può essere disincantato",
+  "Keys": "Chiavi",
+  "Keys go straight into the inventory, like in the normal game.": "Le chiavi vanno direttamente nell'inventario, come nel gioco normale."
 }

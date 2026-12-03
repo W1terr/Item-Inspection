@@ -32,11 +32,15 @@ Afterwards the camera goes back to where it was (or stays in the view you switch
 - By default you look at each kind of item only the first time you take it in a playthrough (remembered in the save);
   after that it goes straight into the inventory. Turn on "Show it every time" to always hold items first.
 - In combat or with a weapon or spell drawn, items are picked up the normal way.
+- "Normal pickup for" sends gold, arrows and bolts, keys, weapons, armor or harvested plants straight into the
+  inventory, each on its own.
 - Turn on "Only in 1st person" to take items the normal way in 3rd person: they go to your hand only in 1st person.
 - Turn on "Only unique items" to hold only quest items, enchanted items, Daedric artifacts and Daedric weapons; the rest
   is picked up as usual.
 - While you hold an item its info is shown at the side of the screen, like the inventory's item card: name, damage or
-  armor, weight, value and enchantment / effects. The game's own item info under the crosshair is hidden meanwhile.
+  armor, weight, value and enchantment / effects. The game's own item info under the crosshair is hidden meanwhile
+  (with any HUD: reskins, Immersive HUD, moreHUD). With moreHUD, its extra info is shown there too (value per weight,
+  armor class, skill book, already read, known enchantment), as its own settings choose.
 - The key hint's and the item info's place on screen and size can be set in the menu ("Show the hint and item info on
   screen" shows them while you move the sliders).
 - Optional "Hold a key to inspect": items go to your hand only when you hold a key (Left Shift / LB by default) while
@@ -81,7 +85,7 @@ text -> translation): fix one there or add a missing text without a new DLL. A t
 - Optional: [SKSE Menu Framework](https://www.nexusmods.com/skyrimspecialedition/mods/120352) for the in-game settings
   page (Item Inspection > Settings); without it the settings are in the INI
   (Data\SKSE\Plugins\ItemInspection.ini = defaults; your own settings are kept in
-  Documents\My Games\Skyrim Special Edition\SKSE\ItemInspection.ini, so mod updates don't reset them)
+  Data\SKSE\Plugins\ItemInspection_User.ini, which Mod Organizer puts in overwrite, so mod updates don't reset them)
 
 ## Credits
 
@@ -91,6 +95,8 @@ text -> translation): fix one there or add a missing text without a new DLL. A t
 - The [QuickLoot IE](https://github.com/MissCorruption/QuickLootIE) modder API (QuickLootAPI.h, MIT).
 - With [Purchaseable Store-Display-Items](https://www.nexusmods.com/skyrimspecialedition/mods/36005) installed, items
   for sale are bought through its own script; nothing of it is included.
+- With [moreHUD](https://github.com/ahzaab/moreHUDSE) installed, the item info panel shows its extra info, worked out
+  the way moreHUD does it; nothing of it is included.
 - The telekinesis hand effect, light and grab sound are the vanilla Telekinesis spell's (Skyrim.esm); the fist that
   holds weapons starts from the game's 1st person one-handed idle. Both are used from the game while it runs.
 - The "over the shoulder" stow (3rd person) follows the vanilla bow sheath animation (bow_unequip), mirrored to the

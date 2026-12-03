@@ -195,5 +195,10 @@
   "Equip weapon": "装备武器",
   "Equip": "装备",
   "Use weapons right away": "立即使用武器",
-  "Press the equip key while you hold a weapon: it goes into your inventory, is equipped and drawn,\nand your hand goes over to the normal weapon hold.": "手持武器时按下装备键：武器会放入物品栏、装备并拔出，\n你的手会过渡到正常的持武器姿势。"
+  "Press the equip key while you hold a weapon: it goes into your inventory, is equipped and drawn,\nand your hand goes over to the normal weapon hold.": "手持武器时按下装备键：武器会放入物品栏、装备并拔出，\n你的手会过渡到正常的持武器姿势。",
+  "Already read": "已读",
+  "Known enchantment": "已知附魔",
+  "Can't be disenchanted": "无法解除附魔",
+  "Keys": "钥匙",
+  "Keys go straight into the inventory, like in the normal game.": "钥匙会像原版一样直接放进物品栏。"
 }

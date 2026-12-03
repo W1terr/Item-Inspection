@@ -12,10 +12,14 @@ namespace HUD
 	// edge); the text lines up with that side (left, centered, right). a_size: font size.
 	void ShowHint(const std::string& a_text, float a_x, float a_y, float a_size);
 	void HideHint();
-	// Better Third Person Selection's crosshair widget (its copy of the HUD's item info, which our hold mode hides) is
-	// hidden through its API while on; off has the game publish the crosshair target again
+	// Better Third Person Selection's crosshair widget (its copy of the HUD's item info) is hidden through its API while
+	// on; both ways the game sends the crosshair to the HUD again (emptied while holding, see InstallCrosshairHook)
 	void HideRollover(bool a_hide);
 	void Update();  // every frame (game thread): the crosshair refresh after a hold
+	// While the hold mode is on, every crosshair message to the HUD arrives empty: no HUD or HUD mod (Immersive HUD, moreHUD,
+	// BTPS, SkyHUD / Norden UI...) gets a target to show item info for, even one that puts its info back on screen over
+	// our hold mode. Called once at load.
+	void InstallCrosshairHook();
 
 	// A panel at the side of the screen with what the inventory's item card shows for the item: name, damage or armor
 	// (with the player's perks and skills), weight, value, enchantment / effects text. Filled by the game's own item card.
