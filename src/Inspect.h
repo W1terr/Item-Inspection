@@ -10,6 +10,9 @@ namespace Inspect
 	// other mods (TrueHUD's recent loot showed the item when it only came to the hand, then again when it was stowed)
 	void InstallPickUpHook();
 	void RegisterInput();  // after the input devices exist (kInputLoaded)
+	// The 3rd person camera hook again, over whatever other mods put on the same function by now (SmoothCam hooks it
+	// when the first game is loaded): our camera then moves after theirs. A task after kPostLoadGame / kNewGame, once.
+	void InstallLateCameraHook();
 	void Reset();          // game load / new game: drop a running inspection without picking up
 
 	// A stack QuickLoot was about to take out of a container (or a body), read while its list entry was still valid

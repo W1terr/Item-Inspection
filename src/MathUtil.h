@@ -17,6 +17,13 @@ namespace MathUtil
 		return t * t * (3.0f - 2.0f * t);
 	}
 
+	// slower at both ends than Smooth (no speed and no acceleration at the start and the end): camera moves
+	inline float Smoother(float a_t)
+	{
+		const float t = Clamp01(a_t);
+		return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f);
+	}
+
 	inline NiPoint3 Lerp(const NiPoint3& a_from, const NiPoint3& a_to, float a_t) { return a_from + (a_to - a_from) * a_t; }
 
 	inline NiPoint3 Normalized(const NiPoint3& a_vector, const NiPoint3& a_fallback = { 0.0f, 0.0f, 1.0f })

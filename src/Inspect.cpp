@@ -202,7 +202,7 @@ namespace Inspect
 		constexpr float kStealWake = 0.4f;       // stealing: seconds the woken world gets to see the player before the theft
 		constexpr float kBuyTimeout = 30.0f;     // seconds (game running) without an answer from the store's buy script: not bought
 		constexpr float kHeadFollow = 4.0f;      // 1/s: how fast the head turns to the item (3rd person)
-		constexpr float kHeadReturn = 8.0f;      // ... and back to its animation when the item is put away
+		constexpr float kHeadReturnTime = 0.9f;  // seconds the head takes back to its animation (eased) when the item is put away
 		constexpr float kCupCurl = 0.35f;        // fingers closing around an item lying on the palm
 		constexpr float kRestAbovePalm = 3.0f;   // the item comes down near the palm, not all the way onto it
 		constexpr float kGlowAbovePalm = 2.0f;   // the telekinesis hand effect's center over the palm
@@ -331,12 +331,18 @@ namespace Inspect
 			float                         eyeForward{ kEyeForward };  // in front of the root (unscaled); sneaking: measured at the start
 			bool                          sneaking{ false };        // stays crouched: the pocket is found from the thigh
 			float                         headWeight{ 0.0f };       // 3rd person: 0 = the head animates, 1 = it looks at the item
-			NiPoint3                      lookTarget;               // the held item's middle (world), last placed
+			NiPoint3                      lookTarget;               // the held item's middle (world), last placed while the head looks
+			NiPoint3                      lookTargetBody;           // ... relative to the body (right, forward, up from the feet)
 			bool                          lookTargetSet{ false };
+			float                         fovAtStart{ -1.0f };      // the world FOV when the hold began (log when a mod changes it)
 			NiPoint3                      cameraStart;              // the rendered camera when we took it
 			NiMatrix3                     cameraStartAxes;          // its forward, up, right
 			float                         cameraBlend{ 0.0f };      // 0 = where the game had it, 1 = over the shoulder
 			bool                          cameraIn{ false };        // where the blend is going
+			bool                          cameraSaved{ false };     // the camera as it was before the pickup was remembered
+			NiPoint3                      savedCamera;              // ... where it was
+			NiMatrix3                     savedCameraAxes;          // ... its forward, up, right
+			bool                          cameraFreed{ false };     // the player looks around again (put away / equip)
 			float                         stillClock{ 0.0f };       // since the camera started flying in
 			float                         stillness{ 0.0f };        // 0 = the body animates normally, 1 = it holds still
 			bool                          switchRequested{ false };
@@ -689,6 +695,7 @@ namespace Inspect
 		void FreeCamera()
 		{
 			state.cameraIn = false;
+			state.cameraFreed = true;  // the camera flies back to wherever the player looks now
 			const auto controls = RE::ControlMap::GetSingleton();
 			const auto looking = std::ranges::find(state.disabledControls, Flag::kLooking);
 			if (controls && looking != state.disabledControls.end()) {
@@ -846,6 +853,9 @@ namespace Inspect
 		// the skeleton whose arm holds the item
 		RE::NiNode* ArmRoot() { return state.thirdPerson ? BodyRoot() : FirstPersonRoot(); }
 
+		bool     LooksAtItem();
+		NiPoint3 ToBody(const NiPoint3& a_world);
+
 		void PlaceItem(const NiTransform& a_world)
 		{
 			const auto root = ArmRoot();
@@ -860,8 +870,13 @@ namespace Inspect
 			RE::NiUpdateData update{};
 			state.item->Update(update);
 			state.last = a_world;
-			state.lookTarget = a_world.translate + a_world.rotate * (state.center * a_world.scale);
-			state.lookTargetSet = true;
+			if (!state.lookTargetSet || LooksAtItem()) {
+				// once the head lets go of the item it no longer follows it (put back it went down to where it lay): the
+				// head turns back from the point it looked at last
+				state.lookTarget = a_world.translate + a_world.rotate * (state.center * a_world.scale);
+				state.lookTargetBody = ToBody(state.lookTarget);
+				state.lookTargetSet = true;
+			}
 		}
 
 		void HideWeapon()
@@ -981,6 +996,9 @@ namespace Inspect
 		}
 
 		void ShowEquipped();
+		void PlaceCameraAgain();
+		void StartSettle();
+		void AdvanceSettle(float a_delta);
 
 		void Finish()
 		{
@@ -991,6 +1009,9 @@ namespace Inspect
 				Player()->NotifyAnimationGraph("IdleForceDefaultState");
 			}
 			StopLooking(true);
+			if (state.thirdPerson) {
+				StartSettle();
+			}
 			WorldPause::End();
 			Telekinesis::Stop();
 			PoseBlend::Release();
@@ -1263,17 +1284,22 @@ namespace Inspect
 				const auto facing = MakeCameraFrame(root->world.translate, 0.0f, Player()->data.angle.z);
 				state.eyeForward += (head->world.translate - root->world.translate).Dot(facing.forward) / state.bodyScale;
 			}
-			const auto start = GameCamera();
-			state.cameraStart = start ? start->translate : camera->world.translate;
-			state.cameraStartAxes = CameraAxes(start ? start->rotate : camera->world.rotate);
+			// from the camera as it was last drawn (SmoothCam places it after the game's camera update: the game's own
+			// camera root is somewhere else then, and the camera jumped there first)
+			state.cameraStart = camera->world.translate;
+			state.cameraStartAxes = CameraAxes(camera->world.rotate);
 			state.cameraBlend = 0.0f;
 			state.cameraIn = true;
 			state.thirdPerson = true;
 			state.stillClock = 0.0f;
-			SmoothCam::TakeCamera();
+			SmoothCam::Take(false);  // its crosshair; the camera only in the fallback, when ours first moves it
 			// idles (modded ones too) end: back to standing. Not while sneaking or with a weapon out, which that would undo.
 			if (const auto player = Player();
 				Settings::Get().standStill && !player->IsSneaking() && !player->AsActorState()->IsWeaponDrawn()) {
+				// the graph snaps to standing in one frame (the legs jumped out of a step): the body flows there from
+				// its pose of this moment instead
+				PoseBlend::Capture(ArmRoot());
+				state.bodyBlendClock = 0.0f;
 				player->NotifyAnimationGraph("IdleForceDefaultState");
 			}
 			logs::info("Staying in 3rd person (eyes {:.1f} above the feet, {:.1f} in front{}, body scale {:.2f})", state.eyeHeight,
@@ -1286,6 +1312,10 @@ namespace Inspect
 		{
 			const auto& settings = Settings::Get();
 			DisableControls();
+			MovementForCamera();
+			if (const auto camera = RE::PlayerCamera::GetSingleton()) {
+				state.fovAtStart = camera->GetRuntimeData2().worldFOV;
+			}
 			if (settings.worldWaits) {
 				WorldPause::Begin();
 			}
@@ -1298,7 +1328,6 @@ namespace Inspect
 				}
 				state.wasThirdPerson = true;
 			}
-			MovementForCamera();  // 1st person from here on
 			if (state.wasThirdPerson) {
 				if (settings.fadeTransition) {
 					// a short fade to black hides the camera jump
@@ -1412,13 +1441,14 @@ namespace Inspect
 		RE::NiAVObject* HandMagicNode();
 
 		// Improved Camera SE takes disabled movement for a scripted scene: 1.x entering 3rd person after 1st person keeps
-		// a "fake 1st person" camera at the head (over ours: the camera sat at the hands), 2 switches 1st person to 3rd
+		// a "fake 1st person" camera at the head (over ours: the camera sat at the hands), 2 switches 1st person to 3rd and
+		// uses its scripted FOV in 3rd person
 		bool ImprovedCamera()
 		{
 			static const bool loaded = [] {
 				const bool found = REX::W32::GetModuleHandleW(L"ImprovedCameraSE.dll") != nullptr;
 				if (found) {
-					logs::info("Improved Camera SE is loaded: in 1st person and when switching to 3rd person the movement controls stay on for it (the keys are blocked)");
+					logs::info("Improved Camera SE is loaded: while holding, the movement controls stay on for it (the keys are blocked)");
 				}
 				return found;
 			}();
@@ -1455,11 +1485,12 @@ namespace Inspect
 		}
 
 		// Improved Camera 2 takes disabled movement for a scripted scene: from 1st person it switches to 3rd (its
-		// animation camera), which ended the inspection right away. In 1st person movement stays "on" for it.
+		// animation camera), which ended the inspection right away; in 3rd person it switches to its scripted FOV for the
+		// whole hold (the view jumped wider at the pickup and back at the end). Movement stays "on" for it in both views.
 		void MovementForCamera()
 		{
 			if (ImprovedCamera()) {
-				OpenMovementForCamera(!state.thirdPerson);
+				OpenMovementForCamera(true);
 			}
 		}
 
@@ -1520,9 +1551,6 @@ namespace Inspect
 		void EndSwitchView()
 		{
 			const auto& settings = Settings::Get();
-			if (state.switchToThird) {
-				OpenMovementForCamera(false);
-			}
 			if (state.switchToThird && ThirdPersonCamera() && StartThirdPerson()) {
 				state.cameraBlend = 1.0f;
 				// the body comes from 1st person (its animation may still blend from a 1st person only pose): longer
@@ -2284,15 +2312,34 @@ namespace Inspect
 
 		float ItemSize();
 
-		// 3rd person: phases in which the head looks at the item in the hand. Put in the backpack, the head lets go
-		// right away and turns back while the hand goes to the pocket.
+		// world <-> the player's body space (right, forward, up from the feet, turned with the heading)
+		NiPoint3 ToBody(const NiPoint3& a_world)
+		{
+			const auto  player = Player();
+			const float heading = player->data.angle.z;
+			const NiPoint3 d = a_world - player->GetPosition();
+			const NiPoint3 forward{ std::sin(heading), std::cos(heading), 0.0f };
+			const NiPoint3 right{ std::cos(heading), -std::sin(heading), 0.0f };
+			return { d.Dot(right), d.Dot(forward), d.z };
+		}
+
+		NiPoint3 FromBody(const NiPoint3& a_body)
+		{
+			const auto  player = Player();
+			const float heading = player->data.angle.z;
+			const NiPoint3 forward{ std::sin(heading), std::cos(heading), 0.0f };
+			const NiPoint3 right{ std::cos(heading), -std::sin(heading), 0.0f };
+			return player->GetPosition() + right * a_body.x + forward * a_body.y + NiPoint3{ 0.0f, 0.0f, a_body.z };
+		}
+
+		// 3rd person: phases in which the head looks at the item in the hand. Only while the hand has it: not while it
+		// comes up from where it lay or goes back there (behind the player the head turned hard round and clipped). Put
+		// in the backpack, the head lets go right away and turns back while the hand goes to the pocket.
 		bool LooksAtItem()
 		{
 			switch (state.phase) {
-			case Phase::kRaise:
 			case Phase::kHold:
 			case Phase::kBuying:
-			case Phase::kPutBack:
 				return true;
 			case Phase::kSettle:
 				return state.afterSettle != Phase::kStow;
@@ -2615,9 +2662,6 @@ namespace Inspect
 				return;
 			}
 			state.equipClock += a_delta;
-			if (state.bodyBlendClock >= 0.0f) {
-				state.bodyBlendClock += a_delta;
-			}
 			HideEquipped(object);
 			const auto next = [](EquipStep a_step) {
 				state.equipStep = a_step;
@@ -2780,7 +2824,7 @@ namespace Inspect
 			case Phase::kPutBack:
 				return kReturnTime + kSlack;
 			case Phase::kCameraBack:
-				return a_settings.cameraTime + kSlack;
+				return std::max(a_settings.cameraTime, kHeadReturnTime) + kSlack;
 			case Phase::kWaitAnimation:
 				return kMaxLootingWait + a_settings.searchTime + kSearchStandUp + kSlack;
 			case Phase::kBuying:
@@ -2831,8 +2875,24 @@ namespace Inspect
 			logs::info("{}", moving ? "Moving: the rest of the take animation is cut" : "The take animation ended: the body is back in its normal idle");
 		}
 
+		// another mod switching the FOV while we hold makes the view jump (Improved Camera did: its scripted FOV); logged once
+		void WatchFOV()
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			if (state.fovAtStart <= 0.0f || !camera) {
+				return;
+			}
+			const float fov = camera->GetRuntimeData2().worldFOV;
+			if (std::abs(fov - state.fovAtStart) > 0.5f) {
+				logs::warn("The world FOV changed while holding: {:.1f} -> {:.1f} (another mod): the view jumps", state.fovAtStart, fov);
+				state.fovAtStart = -1.0f;
+			}
+		}
+
 		void OnPlayerUpdate(float a_delta)
 		{
+			PlaceCameraAgain();
+			AdvanceSettle(a_delta);
 			Telekinesis::Update(a_delta);
 			ContainerLid::Update(a_delta);
 			Fade::Update(a_delta);
@@ -2849,6 +2909,10 @@ namespace Inspect
 			const auto  ref = state.ref.get();
 			state.time += a_delta;
 			state.clock += a_delta;
+			if (state.bodyBlendClock >= 0.0f) {
+				state.bodyBlendClock += a_delta;
+			}
+			WatchFOV();
 			if (state.awake >= 0.0f) {
 				state.awake += a_delta;
 			}
@@ -3063,8 +3127,8 @@ namespace Inspect
 				UpdateEquip(player, a_delta);
 				break;
 			case Phase::kCameraBack:
-				if (state.cameraBlend <= 0.0f) {
-					Finish();
+				if (state.cameraBlend <= 0.0f && state.headWeight <= 0.0f) {
+					Finish();  // the camera is back and the head too
 				}
 				break;
 			case Phase::kPutBack:
@@ -3096,10 +3160,13 @@ namespace Inspect
 			UpdateLookReturn(a_delta);
 			UpdateFingers(a_delta);
 			if (state.thirdPerson) {
-				// the head turns to the item while it's in the hand (and follows it back down when put back)
+				// the head turns to the item while it's in the hand; let go, it eases back to its animation
 				const bool  look = settings.headLook && state.lookTargetSet && LooksAtItem();
-				const float follow = std::min(1.0f, a_delta * (look ? kHeadFollow : kHeadReturn));
-				state.headWeight += ((look ? 1.0f : 0.0f) - state.headWeight) * follow;
+				if (look) {
+					state.headWeight += (1.0f - state.headWeight) * std::min(1.0f, a_delta * kHeadFollow);
+				} else {
+					state.headWeight = std::max(0.0f, state.headWeight - a_delta / kHeadReturnTime);  // eased by Smooth when applied
+				}
 				const float step = a_delta / std::max(settings.cameraTime, 0.05f);
 				state.cameraBlend = std::clamp(state.cameraBlend + (state.cameraIn ? step : -step), 0.0f, 1.0f);
 				// the body settles into standing, then its animation slows to a stop; it goes on when the camera flies back
@@ -3659,8 +3726,19 @@ namespace Inspect
 
 		bool bodyHook{ false };  // the 3rd person arm is posed right after the player's skeletons were updated
 
-		// Equipping: the whole skeleton eases from its pose at the draw into what the (fast) draw animation does, before
-		// our arm is posed on top. Let go once it's all animation.
+		// 3rd person, no arm posed (yet): only the body's blend from its held pose
+		void BlendBodyOnly()
+		{
+			if (state.bodyBlendClock >= 0.0f) {
+				if (const auto root = BodyRoot()) {
+					BlendBody(root);
+				}
+			}
+		}
+
+		// The whole skeleton eases from a held pose into what the animation does, before our arm is posed on top: at the
+		// start of a 3rd person hold (the idle reset snaps to standing) and when equipping (the fast draw). Let go once
+		// it's all animation.
 		void BlendBody(RE::NiAVObject* a_root)
 		{
 			if (state.bodyBlendClock < 0.0f) {
@@ -3698,6 +3776,9 @@ namespace Inspect
 				return;
 			}
 			const float heading = Player()->data.angle.z;
+			if (!LooksAtItem()) {
+				state.lookTarget = FromBody(state.lookTargetBody);  // the point turned back from moves with the body (walking off)
+			}
 			HeadLook::Apply(root, state.lookTarget, { std::sin(heading), std::cos(heading), 0.0f }, Smooth(state.headWeight));
 		}
 
@@ -3707,42 +3788,190 @@ namespace Inspect
 			if (PosingBody()) {
 				PoseBodyArm();
 				LookAtItem();
-			} else if (state.thirdPerson && state.phase == Phase::kCameraBack) {
-				LookAtItem();  // whatever is left of the turn eases out
+			} else if (state.thirdPerson) {
+				BlendBodyOnly();  // waiting for the camera: the body already flows into standing
+				if (state.phase == Phase::kCameraBack) {
+					LookAtItem();  // whatever is left of the turn eases out
+				}
+			}
+		}
+
+		// The camera as placed this frame, placed again at the end of the player's update: something later in the frame
+		// (after every camera hook) rebuilt the camera from its nodes and undid ours (the fly-in didn't show at first) or,
+		// right after the hold, from SmoothCam's nodes, which don't match what SmoothCam draws (one frame turned towards
+		// the sky). After the hold the camera as SmoothCam / the game set it is kept like that for a moment.
+		struct PlacedCamera
+		{
+			NiPoint3  position;
+			NiMatrix3 axes;
+			bool      set{ false };
+		};
+		PlacedCamera placedCamera;
+		bool lateCamera{ false };      // the camera is moved from ThirdPersonUpdateLate
+		bool lateOverOthers{ false };  // ... which runs after another mod's hook of the same function (SmoothCam)
+
+		// After the hold the camera is where it was before the pickup, while SmoothCam's own camera is still off: it follows
+		// the body, which held still meanwhile, and comes back by itself once the body moves again. Ours stays where it is
+		// until SmoothCam's camera is back close to it, then eases the last bit into it (no zoom out and back in). It eases
+		// in right away when the player moves or turns, and after kSettleMaxWait at the latest.
+		constexpr float kSettleClose = 2.5f;     // game units: SmoothCam's camera is back
+		constexpr float kSettleTurn = 0.03f;     // radians: the player turns the camera
+		constexpr float kSettleMaxWait = 2.0f;   // seconds at most ours waits for SmoothCam's camera
+		constexpr float kSettleBlendTime = 0.6f; // seconds the last bit takes
+
+		bool      settling{ false };
+		bool      settleBlending{ false };
+		float     settleWaited{ 0.0f };
+		float     settleBlend{ 0.0f };
+		NiPoint3  settleFrom;
+		NiMatrix3 settleFromAxes;
+
+		PlacedCamera lastPlaced;  // the camera ours placed last (the end of the fly-back)
+
+		void StartSettle()
+		{
+			if (lateOverOthers && lastPlaced.set) {
+				settleFrom = lastPlaced.position;
+				settleFromAxes = lastPlaced.axes;
+				settling = true;
+				settleBlending = false;
+				settleWaited = 0.0f;
+				settleBlend = 0.0f;
+			}
+			lastPlaced.set = false;
+		}
+
+		void StopSettle()
+		{
+			settling = false;
+			placedCamera.set = false;
+			lastPlaced.set = false;
+		}
+
+		void AdvanceSettle(float a_delta)
+		{
+			if (!settling) {
+				return;
+			}
+			if (settleBlending) {
+				settleBlend += a_delta / kSettleBlendTime;
+				if (settleBlend >= 1.0f) {
+					settling = false;
+				}
+			} else {
+				settleWaited += a_delta;
+			}
+		}
+
+		// late hook after the hold: ours waits where it ended, then eases into SmoothCam's camera of this frame
+		void Settle()
+		{
+			if (!settling) {
+				return;
+			}
+			const auto camera = RE::Main::WorldRootCamera();
+			if (!camera) {
+				settling = false;
+				return;
+			}
+			const auto live = camera->world.translate;
+			const auto liveAxes = CameraAxes(camera->world.rotate);
+			if (!settleBlending) {
+				const float turned = std::acos(std::clamp(Column(liveAxes, 0).Dot(Column(settleFromAxes, 0)), -1.0f, 1.0f));
+				if (live.GetDistance(settleFrom) <= kSettleClose || turned > kSettleTurn || MoveInput() || settleWaited >= kSettleMaxWait) {
+					settleBlending = true;
+				}
+			}
+			const float w = settleBlending ? Smoother(settleBlend) : 0.0f;
+			const auto  position = Lerp(settleFrom, live, w);
+			const auto  axes = Slerp(settleFromAxes, liveAxes, w);
+			PlaceCamera(position, axes);
+			placedCamera = { position, axes, true };
+		}
+
+		void PlaceCameraAgain()
+		{
+			if (placedCamera.set) {
+				placedCamera.set = false;
+				PlaceCamera(placedCamera.position, placedCamera.axes);
 			}
 		}
 
 		// runs after the 3rd person camera update (the game has just set the camera root): the camera flies between
 		// where the game had it and over the shoulder
-		void OnThirdPersonCamera()
+		// a_late: from the hook over the other camera mods (lateCamera), else from our first one
+		void OnThirdPersonCamera(bool a_late)
 		{
-			if (!state.thirdPerson || state.phase == Phase::kIdle || state.phase == Phase::kWaitMenu || state.phase == Phase::kWaitCamera) {
+			if (!state.thirdPerson || state.phase == Phase::kIdle || state.phase == Phase::kWaitMenu) {
+				if (a_late) {
+					Settle();
+				}
 				return;
 			}
-			if (!bodyHook && PosingBody()) {
-				PoseBodyArm();  // fallback when the skeleton update call wasn't found: physics may read the bones first
-				LookAtItem();
+			if (!a_late && !bodyHook) {
+				// fallback when the skeleton update call wasn't found: physics may read the bones first
+				if (PosingBody()) {
+					PoseBodyArm();
+					LookAtItem();
+				} else {
+					BlendBodyOnly();
+				}
+			}
+			if (lateCamera != a_late) {
+				return;  // the camera is moved by the other hook
 			}
 			const auto frames = ThirdPersonFrames();
 			if (!frames) {
 				return;
 			}
-			if (!SmoothCam::HasCamera()) {
-				SmoothCam::TakeCamera();  // asked again every frame; until it's given SmoothCam moves the camera, not us
+			if (lateOverOthers) {
+				// Our camera moves after SmoothCam has placed its own. It flies from where the camera was right before the
+				// pickup and back to exactly there (SmoothCam's own camera drifts meanwhile: it follows the body, which
+				// holds still); once the player may look around again (put away, equip), back to SmoothCam's camera of the
+				// moment. SmoothCam writes the drawn camera's world transform itself: that is read, not the camera root's.
+				if (const auto camera = RE::Main::WorldRootCamera()) {
+					if (!state.cameraSaved) {
+						state.cameraSaved = true;
+						state.savedCamera = camera->world.translate;
+						state.savedCameraAxes = CameraAxes(camera->world.rotate);
+					}
+					if (state.cameraFreed) {
+						state.cameraStart = camera->world.translate;
+						state.cameraStartAxes = CameraAxes(camera->world.rotate);
+					} else {
+						state.cameraStart = state.savedCamera;
+						state.cameraStartAxes = state.savedCameraAxes;
+					}
+				}
+			} else {
+				// fallback: SmoothCam's camera hook runs after ours, so SmoothCam is asked for the camera
 				if (!SmoothCam::HasCamera()) {
-					return;
+					SmoothCam::Take(true);  // asked again every frame; until it's given SmoothCam moves the camera, not us
+					if (!SmoothCam::HasCamera()) {
+						return;
+					}
+				}
+				if (!state.cameraIn) {
+					// flying back: to where the game has the camera this frame (the player may look around meanwhile);
+					// with SmoothCam to its goal (the game's own camera is somewhere else while SmoothCam's is ours)
+					if (const auto camera = GameCamera()) {
+						state.cameraStart = camera->translate;  // the game just set it, we haven't moved it yet
+						state.cameraStartAxes = CameraAxes(camera->rotate);
+						if (const auto goal = SmoothCam::Goal()) {
+							state.cameraStart = *goal;
+						}
+					}
 				}
 			}
-			if (!state.cameraIn) {
-				// flying back: to where the game has the camera this frame (the player may look around meanwhile)
-				if (const auto camera = GameCamera()) {
-					state.cameraStart = camera->translate;  // the game just set it, we haven't moved it yet
-					state.cameraStartAxes = CameraAxes(camera->rotate);
-				}
-			}
-			const float s = Smooth(state.cameraBlend);
-			PlaceCamera(Lerp(state.cameraStart, frames->view.eye, s), Slerp(state.cameraStartAxes, CameraAxes(frames->view), s));
+			const float s = Smoother(state.cameraBlend);
+			const auto  position = Lerp(state.cameraStart, frames->view.eye, s);
+			const auto  axes = Slerp(state.cameraStartAxes, CameraAxes(frames->view), s);
+			PlaceCamera(position, axes);
 			ApplyHeadLook(frames->view);
+			if (!state.headTurned) {
+				placedCamera = { position, axes, true };  // (looking around turns the camera root itself: left alone)
+				lastPlaced = placedCamera;
+			}
 		}
 
 		// ---- hooks ----
@@ -3787,7 +4016,19 @@ namespace Inspect
 			static void thunk(RE::TESCameraState* a_this, RE::BSTSmartPointer<RE::TESCameraState>& a_next)
 			{
 				func(a_this, a_next);
-				OnThirdPersonCamera();
+				OnThirdPersonCamera(false);
+			}
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
+		// the same function hooked again once a game is loaded: around SmoothCam's hook (it hooks it then), so our camera
+		// moves after SmoothCam has placed its own
+		struct ThirdPersonUpdateLate
+		{
+			static void thunk(RE::TESCameraState* a_this, RE::BSTSmartPointer<RE::TESCameraState>& a_next)
+			{
+				func(a_this, a_next);
+				OnThirdPersonCamera(true);
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 		};
@@ -3992,6 +4233,22 @@ namespace Inspect
 		}
 	}
 
+	void InstallLateCameraHook()
+	{
+		static bool installed{ false };
+		if (installed) {
+			return;
+		}
+		installed = true;
+		REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_ThirdPersonState[0] };
+		const auto current = *reinterpret_cast<const std::uintptr_t*>(vtable.address() + 0x3 * sizeof(std::uintptr_t));
+		lateOverOthers = current != reinterpret_cast<std::uintptr_t>(&ThirdPersonUpdate::thunk);
+		ThirdPersonUpdateLate::func = vtable.write_vfunc(0x3, ThirdPersonUpdateLate::thunk);
+		lateCamera = true;
+		logs::info("3rd person camera hook {}", lateOverOthers ? "placed over another mod's (SmoothCam): our camera moves after it, from where it has the camera" :
+		                                                           "placed again (no other mod hooked it): the camera works as before");
+	}
+
 	void Reset()
 	{
 		// the 3D is reloaded with the game: never touch the old nodes, just let go of them
@@ -4006,6 +4263,7 @@ namespace Inspect
 		ForgetCameraArms();
 		BodyArm::Forget();
 		Telekinesis::Forget();
+		StopSettle();
 		if (!Active()) {
 			return;
 		}

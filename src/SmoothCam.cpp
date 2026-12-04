@@ -60,13 +60,13 @@ namespace SmoothCam
 		[[maybe_unused]] const bool listening = SmoothCamAPI::RequestInterface(SKSE::GetMessagingInterface(), SmoothCamAPI::InterfaceVersion::V3);
 	}
 
-	void TakeCamera()
+	void Take(bool a_camera)
 	{
 		if (!api) {
 			return;
 		}
 		const auto handle = SKSE::GetPluginHandle();
-		if (!haveCamera) {
+		if (a_camera && !haveCamera) {
 			const auto result = api->RequestCameraControl(handle);
 			haveCamera = result == SmoothCamAPI::APIResult::OK || result == SmoothCamAPI::APIResult::AlreadyGiven;
 			if (!haveCamera && !warned) {
@@ -89,7 +89,8 @@ namespace SmoothCam
 		const auto handle = SKSE::GetPluginHandle();
 		warned = false;
 		if (haveCamera) {
-			// it goes on from where it left the camera: the player didn't move meanwhile and our camera ends there too
+			// it goes on from its goal position, where our camera ended (Goal)
+			[[maybe_unused]] const auto toGoal = api->SendToGoalPosition(handle, true, false, RE::PlayerCharacter::GetSingleton());
 			[[maybe_unused]] const auto result = api->ReleaseCameraControl(handle);
 			haveCamera = false;
 		}
@@ -102,5 +103,20 @@ namespace SmoothCam
 	bool HasCamera()
 	{
 		return !api || haveCamera;
+	}
+
+	std::optional<RE::NiPoint3> Goal()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!api || !haveCamera || !player || !api->IsCameraEnabled()) {
+			return std::nullopt;
+		}
+		RE::NiPoint3 world;
+		RE::NiPoint3 local;
+		api->GetGoalPosition(player, world, local);
+		if (world == RE::NiPoint3{} || !std::isfinite(world.x) || !std::isfinite(world.y) || !std::isfinite(world.z)) {
+			return std::nullopt;
+		}
+		return world;
 	}
 }

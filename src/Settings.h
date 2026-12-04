@@ -101,7 +101,7 @@ namespace Settings
 		float cameraRight{ 67.0f };
 		float cameraBack{ 21.6f };
 		float cameraUp{ 24.7f };
-		float cameraTime{ 0.75f };  // seconds the camera flies in (and back)
+		float cameraTime{ 1.2f };   // seconds the camera flies in (and back)
 		// seconds a pickup in 3rd person waits so Immersive Interactions' pickup animation plays first (only when that
 		// mod is loaded; its "well timed" option off adds kLateAnimationWait)
 		float animationWait{ 0.8f };

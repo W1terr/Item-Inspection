@@ -29,8 +29,14 @@ namespace
 			Menu::Register();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
+			Inspect::Reset();
+			break;
 		case SKSE::MessagingInterface::kNewGame:
 			Inspect::Reset();
+			SKSE::GetTaskInterface()->AddTask(Inspect::InstallLateCameraHook);  // after SmoothCam hooked the camera
+			break;
+		case SKSE::MessagingInterface::kPostLoadGame:
+			SKSE::GetTaskInterface()->AddTask(Inspect::InstallLateCameraHook);
 			break;
 		default:
 			break;
